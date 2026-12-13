@@ -11,6 +11,23 @@ import type { AgentKind } from '../config/profile-schema';
  */
 export const DEFAULT_MODEL = 'default';
 
+/**
+ * Sentinel selection meaning "don't pass `-c model_reasoning_effort=...`; let
+ * the Codex CLI / config.toml decide". Same non-empty-sentinel rationale as
+ * {@link DEFAULT_MODEL}.
+ */
+export const DEFAULT_REASONING_EFFORT = 'default';
+
+export interface ReasoningEffortOption {
+  /** Stored in `preferences.reasoningEffort`, forwarded to Codex as a `-c`
+   * config override. `DEFAULT_REASONING_EFFORT` is special-cased to omit it. */
+  value: string;
+  /** Human-facing label shown in the `/config` picker and `/effort` card. */
+  label: string;
+  /** Optional one-line description from the Codex model catalog. */
+  desc?: string;
+}
+
 export interface ModelOption {
   /**
    * Stored in `preferences.model` and forwarded to the agent's `--model`
@@ -137,21 +154,56 @@ function codexUsesCustomProvider(): boolean {
   }
 }
 
+/** One raw entry from either Codex model catalog, including its reasoning tiers. */
+interface CodexCatalogEntry {
+  slug: string;
+  label: string;
+  desc?: string;
+  levels: Array<{ effort: string; description?: string }>;
+}
+
+function normalizeReasoningLevels(input: unknown): CodexCatalogEntry['levels'] {
+  if (!Array.isArray(input)) return [];
+  const out: CodexCatalogEntry['levels'] = [];
+  for (const raw of input) {
+    if (!raw || typeof raw !== 'object') continue;
+    const level = raw as { effort?: unknown; description?: unknown };
+    if (typeof level.effort !== 'string' || !level.effort) continue;
+    out.push({
+      effort: level.effort,
+      ...(typeof level.description === 'string' ? { description: level.description } : {}),
+    });
+  }
+  return out;
+}
+
 /** Proxy-mode catalog written by the provider switcher. */
-function readCodexProxyCatalog(): ModelOption[] {
+function readCodexProxyEntries(): CodexCatalogEntry[] {
   try {
     const catalog = JSON.parse(
       readFileSync(join(homedir(), '.codex', 'cc-switch-model-catalog.json'), 'utf8'),
-    ) as { models?: Array<{ slug?: string; display_name?: string; description?: string }> };
+    ) as {
+      models?: Array<{
+        slug?: string;
+        display_name?: string;
+        description?: string;
+        supported_reasoning_levels?: unknown;
+      }>;
+    };
     const seen = new Set<string>([DEFAULT_MODEL]);
-    const out: ModelOption[] = [];
+    const out: CodexCatalogEntry[] = [];
     for (const m of catalog.models ?? []) {
       const value = m.slug;
       if (!value || seen.has(value)) continue;
       seen.add(value);
       const label = m.display_name || value;
       const desc = m.description && m.description !== label ? m.description : '';
-      out.push({ value, label, ...(desc ? { desc } : {}) });
+      out.push({
+        slug: value,
+        label,
+        ...(desc ? { desc } : {}),
+        levels: normalizeReasoningLevels(m.supported_reasoning_levels),
+      });
     }
     return out;
   } catch {
@@ -164,7 +216,7 @@ function readCodexProxyCatalog(): ModelOption[] {
  * (`~/.codex/models_cache.json`). Entries flagged `visibility: "hide"` are
  * internal and never shown in the CLI picker, so they are dropped here too.
  */
-function readCodexOfficialCatalog(): ModelOption[] {
+function readCodexOfficialEntries(): CodexCatalogEntry[] {
   try {
     const cache = JSON.parse(
       readFileSync(join(homedir(), '.codex', 'models_cache.json'), 'utf8'),
@@ -174,25 +226,43 @@ function readCodexOfficialCatalog(): ModelOption[] {
         display_name?: string;
         description?: string;
         visibility?: string;
+        supported_reasoning_levels?: unknown;
       }>;
     };
     const all = cache.models ?? [];
     const visible = all.filter((m) => m.visibility !== 'hide');
     const source = visible.length > 0 ? visible : all;
     const seen = new Set<string>([DEFAULT_MODEL]);
-    const out: ModelOption[] = [];
+    const out: CodexCatalogEntry[] = [];
     for (const m of source) {
       const value = m.slug;
       if (!value || seen.has(value)) continue;
       seen.add(value);
       const label = m.display_name || value;
       const desc = m.description && m.description !== label ? m.description : '';
-      out.push({ value, label, ...(desc ? { desc } : {}) });
+      out.push({
+        slug: value,
+        label,
+        ...(desc ? { desc } : {}),
+        levels: normalizeReasoningLevels(m.supported_reasoning_levels),
+      });
     }
     return out;
   } catch {
     return [];
   }
+}
+
+function readCodexEntries(): CodexCatalogEntry[] {
+  return codexUsesCustomProvider() ? readCodexProxyEntries() : readCodexOfficialEntries();
+}
+
+function entriesToOptions(entries: CodexCatalogEntry[]): ModelOption[] {
+  return entries.map((entry) => ({
+    value: entry.slug,
+    label: entry.label,
+    ...(entry.desc ? { desc: entry.desc } : {}),
+  }));
 }
 
 /**
@@ -202,7 +272,7 @@ function readCodexOfficialCatalog(): ModelOption[] {
  * without restarting the bridge.
  */
 export function readCodexCatalog(): ModelOption[] {
-  return codexUsesCustomProvider() ? readCodexProxyCatalog() : readCodexOfficialCatalog();
+  return entriesToOptions(readCodexEntries());
 }
 
 function codexModels(): ModelOption[] {
@@ -250,4 +320,142 @@ export function resolveModelArg(
 export function modelLabel(agentKind: AgentKind, value: string | undefined): string {
   const normalized = normalizeModelSelection(agentKind, value);
   return supportedModels(agentKind).find((m) => m.value === normalized)?.label ?? normalized;
+}
+
+/** Human labels for the reasoning tiers Codex reports in its model catalog. */
+const REASONING_EFFORT_META: Record<string, { label: string; desc: string }> = {
+  none: { label: '关闭思考', desc: '不启用推理' },
+  low: { label: '低', desc: '响应更快，推理更轻' },
+  medium: { label: '中', desc: '速度与推理深度平衡' },
+  high: { label: '高', desc: '更深的推理，适合复杂问题' },
+  xhigh: { label: '极高', desc: '额外加深推理' },
+  max: { label: '最高', desc: '最难的问题用最深推理' },
+  ultra: { label: '极限', desc: '最深推理，可自动委派任务' },
+  persistent: { label: '持续', desc: '长时间任务持续工作' },
+};
+
+/** Used when no Codex model catalog is readable at all. */
+const FALLBACK_REASONING_LEVELS: CodexCatalogEntry['levels'] = [
+  { effort: 'low' },
+  { effort: 'medium' },
+  { effort: 'high' },
+];
+
+/**
+ * Levels accepted by `claude --effort` (Claude Code 2.1+). Claude does not
+ * publish per-model tiers, so this is a static list.
+ */
+const CLAUDE_REASONING_LEVELS: CodexCatalogEntry['levels'] = [
+  { effort: 'low' },
+  { effort: 'medium' },
+  { effort: 'high' },
+  { effort: 'xhigh' },
+  { effort: 'max' },
+];
+
+/**
+ * Reasoning tiers the *currently selected* Codex model advertises. Returns an
+ * empty list for a selected model whose catalog entry carries no levels.
+ */
+function readCodexReasoningLevels(modelValue: string | undefined): CodexCatalogEntry['levels'] {
+  const entries = readCodexEntries();
+  if (entries.length === 0) return FALLBACK_REASONING_LEVELS;
+  const selected = isDefaultModel(modelValue)
+    ? undefined
+    : entries.find((entry) => entry.slug === modelValue);
+  if (selected) return selected.levels;
+  if (!isDefaultModel(modelValue)) return [];
+  // "Follow default": show the union so the picker stays stable regardless of
+  // which model Codex itself picks from config.toml.
+  const seen = new Set<string>();
+  const out: CodexCatalogEntry['levels'] = [];
+  for (const entry of entries) {
+    for (const level of entry.levels) {
+      if (seen.has(level.effort)) continue;
+      seen.add(level.effort);
+      out.push(level);
+    }
+  }
+  return out.length > 0 ? out : FALLBACK_REASONING_LEVELS;
+}
+
+/**
+ * Picker options for reasoning effort. Codex tiers come from its model
+ * catalog (per selected model); Claude uses the levels `claude --effort`
+ * accepts. Both lists are led by the "follow the CLI default" sentinel.
+ */
+export function supportedReasoningEfforts(
+  agentKind: AgentKind,
+  modelValue: string | undefined,
+): ReasoningEffortOption[] {
+  const levels =
+    agentKind === 'claude'
+      ? CLAUDE_REASONING_LEVELS
+      : readCodexReasoningLevels(normalizeModelSelection(agentKind, modelValue));
+  const seen = new Set<string>([DEFAULT_REASONING_EFFORT]);
+  const out: ReasoningEffortOption[] = [
+    {
+      value: DEFAULT_REASONING_EFFORT,
+      label:
+        agentKind === 'claude'
+          ? '跟随 CLI 默认（不指定）'
+          : '跟随当前配置（不指定）',
+      desc:
+        agentKind === 'claude'
+          ? '不传 --effort，由 Claude Code 自己决定'
+          : '沿用 Codex 自己的 model_reasoning_effort',
+    },
+  ];
+  for (const level of levels) {
+    if (seen.has(level.effort)) continue;
+    seen.add(level.effort);
+    const meta = REASONING_EFFORT_META[level.effort];
+    const label = meta ? `${meta.label}（${level.effort}）` : level.effort;
+    const desc = level.description || meta?.desc;
+    out.push({ value: level.effort, label, ...(desc ? { desc } : {}) });
+  }
+  return out;
+}
+
+/**
+ * Coerce a stored effort into a value valid for the selected agent/model,
+ * falling back to the sentinel. Prevents a leftover Codex `medium` from
+ * breaking a model that only supports `none`, and catches stale values from
+ * the other agent kind.
+ */
+export function normalizeReasoningEffort(
+  agentKind: AgentKind,
+  modelValue: string | undefined,
+  value: string | undefined,
+): string {
+  if (!value || value === DEFAULT_REASONING_EFFORT) return DEFAULT_REASONING_EFFORT;
+  return supportedReasoningEfforts(agentKind, modelValue).some((o) => o.value === value)
+    ? value
+    : DEFAULT_REASONING_EFFORT;
+}
+
+/**
+ * Resolve the concrete reasoning effort to hand the agent, or `undefined` to
+ * omit the flag and let the CLI's own default apply.
+ */
+export function resolveReasoningEffort(
+  agentKind: AgentKind,
+  modelValue: string | undefined,
+  value: string | undefined,
+): string | undefined {
+  const normalized = normalizeReasoningEffort(agentKind, modelValue, value);
+  return normalized === DEFAULT_REASONING_EFFORT ? undefined : normalized;
+}
+
+/** Picker label for a stored effort, for display in the saved-config card. */
+export function reasoningEffortLabel(
+  agentKind: AgentKind,
+  modelValue: string | undefined,
+  value: string | undefined,
+): string {
+  const normalized = normalizeReasoningEffort(agentKind, modelValue, value);
+  return (
+    supportedReasoningEfforts(agentKind, modelValue).find((o) => o.value === normalized)?.label ??
+    normalized
+  );
 }

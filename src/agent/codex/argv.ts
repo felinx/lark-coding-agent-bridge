@@ -9,6 +9,11 @@ export interface BuildCodexArgsInput {
   ignoreRules?: boolean;
   /** Forwarded to `codex exec --model`. Omitted uses the Codex default. */
   model?: string;
+  /**
+   * Forwarded as `-c model_reasoning_effort="<value>"`. Omitted uses whatever
+   * `~/.codex/config.toml` (or the model default) specifies.
+   */
+  reasoningEffort?: string;
 }
 
 export function buildCodexArgs(input: BuildCodexArgsInput): string[] {
@@ -28,6 +33,9 @@ export function buildCodexArgs(input: BuildCodexArgsInput): string[] {
     'approval_policy="never"',
     '-c',
     'shell_environment_policy.inherit="all"',
+    ...(input.reasoningEffort
+      ? ['-c', `model_reasoning_effort="${input.reasoningEffort}"`]
+      : []),
     ...(input.ignoreUserConfig === true ? ['--ignore-user-config'] : []),
     ...(input.ignoreRules === false ? [] : ['--ignore-rules']),
     '--skip-git-repo-check',

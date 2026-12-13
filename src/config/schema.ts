@@ -115,6 +115,14 @@ export interface AppPreferences {
    */
   model?: string;
   /**
+   * Agent reasoning effort ("档位"). Codex receives
+   * `-c model_reasoning_effort="<value>"`; Claude receives `--effort <value>`.
+   * Valid values are agent-specific — see `supportedReasoningEfforts()` in
+   * `agent/models.ts`. `undefined` or the `'default'` sentinel means "don't
+   * override" so the CLI / its config file decides. Default: unset.
+   */
+  reasoningEffort?: string;
+  /**
    * Whether to send a separate Lark COT process message before the final
    * answer. `brief` mirrors the lightweight tool/progress visibility from
    * the legacy tool display; `detailed` also includes tool args/output.

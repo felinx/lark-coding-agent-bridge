@@ -79,6 +79,7 @@ export function ConfigView({ profile }: { profile: string }) {
         mode: cfg.mode,
         meeting: cfg.meeting,
         model: cfg.model,
+        reasoningEffort: cfg.reasoningEffort,
         messageReply: cfg.messageReply,
         showToolCalls: cfg.showToolCalls,
         cotMessages: cfg.cotMessages,
@@ -146,6 +147,12 @@ export function ConfigView({ profile }: { profile: string }) {
             <SelectRow value={cfg.model} onChange={(v) => set("model", v)}
               options={cfg.models.map((m) => [m.value, m.label])} />
           </Field>
+          {cfg.reasoningEfforts.length > 0 && (
+            <Field label="推理档位" hint="越高越慢，复杂任务表现更好；“跟随默认”不覆盖 agent 自己的设置。">
+              <SelectRow value={cfg.reasoningEffort} onChange={(v) => set("reasoningEffort", v)}
+                options={cfg.reasoningEfforts.map((o) => [o.value, o.label])} />
+            </Field>
+          )}
           <Field label="消息回复方式">
             <SelectRow value={cfg.messageReply} onChange={(v) => set("messageReply", v as ConfigData["messageReply"])}
               options={[["markdown", "消息卡片（默认）"], ["text", "纯文本"]]} />

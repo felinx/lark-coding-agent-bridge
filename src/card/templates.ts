@@ -1,4 +1,4 @@
-import type { ModelOption } from '../agent/models';
+import type { ModelOption, ReasoningEffortOption } from '../agent/models';
 
 interface ButtonSpec {
   text: string;
@@ -89,6 +89,39 @@ export function modelCard(current: string, options: ModelOption[]): object {
   elements.push(HR);
   elements.push(divMd('点选即可切换，下一条消息起生效；也可发送 `/model use <id>`。'));
   return shell('🧠 模型', elements);
+}
+
+/**
+ * `/effort` picker. Same button-payload pattern as {@link modelCard}; each
+ * payload is routed by the card dispatcher to `/effort use <arg>`.
+ */
+export function effortCard(
+  current: string,
+  modelLabelText: string,
+  options: ReasoningEffortOption[],
+): object {
+  const currentOpt = options.find((o) => o.value === current);
+  const elements: object[] = [
+    divMd(`当前模型：**${escapeMd(modelLabelText)}**`),
+    divMd(`当前档位：**${escapeMd(currentOpt?.label ?? current)}**`),
+    HR,
+  ];
+  for (const o of options) {
+    const isCurrent = o.value === current;
+    const text = `${isCurrent ? '✓ ' : ''}${o.desc ? `${o.label}  ${o.desc}` : o.label}`;
+    elements.push(
+      actions([
+        {
+          text,
+          value: { cmd: 'effort.use', arg: o.value },
+          style: isCurrent ? 'primary' : 'default',
+        },
+      ]),
+    );
+  }
+  elements.push(HR);
+  elements.push(divMd('点选即可切换，下一条消息起生效；也可发送 `/effort use <档位>`。'));
+  return shell('🎚 推理档位', elements);
 }
 
 export interface StatusInfo {
@@ -351,6 +384,7 @@ export function helpCard(agentName = 'Agent'): object {
         '- `/account` — 查看当前应用；`/account change` 换 appId/secret 并重连',
         '- `/config` — 调整偏好、访问控制和 lark-cli 身份策略',
         '- `/model` — 切换模型（卡片点选；`/model use <id>` / `/model reset`）',
+        '- `/effort` — 切换推理档位（卡片点选；`/effort use <low|medium|high|...>`）',
         '- `/status` — 当前状态',
         '- `/stop` — 结束当前正在跑的任务（也可点卡片底部 ⏹ 终止 按钮）',
         '- `/stop comment:<scopeHash>` — 管理员停止云文档评论任务',

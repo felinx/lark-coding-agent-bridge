@@ -4,7 +4,16 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute } from 'node:path';
 import type { LarkChannel, NormalizedMessage } from '@larksuite/channel';
 import { claudeCapability, codexCapability } from '../agent/capability';
-import { DEFAULT_MODEL, modelLabel, normalizeModelSelection, supportedModels } from '../agent/models';
+import {
+  DEFAULT_MODEL,
+  DEFAULT_REASONING_EFFORT,
+  modelLabel,
+  normalizeModelSelection,
+  normalizeReasoningEffort,
+  reasoningEffortLabel,
+  supportedModels,
+  supportedReasoningEfforts,
+} from '../agent/models';
 import type { AgentAdapter } from '../agent/types';
 import type { ActiveRuns } from '../bot/active-runs';
 import {
@@ -24,7 +33,7 @@ import {
 import { GROUP_MSG_SCOPE, hasGroupMsgScope } from '../bot/app-scope';
 import { requestScopeGrantLink } from '../bot/wizard';
 import { forgetManagedCard, sendManagedCard, updateManagedCard } from '../card/managed';
-import { helpCard, modelCard, resumeCard, sessionsCard, statusCard, workspacesCard } from '../card/templates';
+import { effortCard, helpCard, modelCard, resumeCard, sessionsCard, statusCard, workspacesCard } from '../card/templates';
 import type { SessionOverviewEntry } from '../card/templates';
 import type { AppConfig, AppPreferences, MessageReplyMode, TenantBrand } from '../config/schema';
 import {
@@ -180,6 +189,7 @@ const handlers: Record<string, Handler> = {
   '/account': handleAccount,
   '/config': handleConfig,
   '/model': handleModel,
+  '/effort': handleEffort,
   '/stop': handleStop,
   '/timeout': handleTimeout,
   '/ps': handlePs,
@@ -201,6 +211,7 @@ const ADMIN_COMMANDS = new Set([
   '/account',
   '/config',
   '/model',
+  '/effort',
   '/ps',
   '/exit',
   '/reconnect',
@@ -1225,6 +1236,84 @@ async function handleModel(args: string, ctx: CommandContext): Promise<void> {
   );
 }
 
+/**
+ * `/effort` — pick the agent reasoning tier. Card click arrives as `use <value>`.
+ * Works for both Codex (config override) and Claude (`--effort`).
+ */
+async function handleEffort(args: string, ctx: CommandContext): Promise<void> {
+  const agentKind = ctx.controls.profileConfig.agentKind;
+  const modelPref = ctx.controls.cfg.preferences?.model;
+  const modelSelection = normalizeModelSelection(agentKind, modelPref);
+  const options = supportedReasoningEfforts(agentKind, modelSelection);
+  const current = normalizeReasoningEffort(
+    agentKind,
+    modelSelection,
+    ctx.controls.cfg.preferences?.reasoningEffort,
+  );
+  const raw = args.trim().replace(/^use\s+/, '');
+
+  if (!raw) {
+    await ctx.channel.send(
+      ctx.msg.chatId,
+      { card: effortCard(current, modelLabel(agentKind, modelPref), options) },
+      commandReplyOptions(ctx),
+    );
+    return;
+  }
+  if (raw === 'list') {
+    await reply(
+      ctx,
+      [
+        `当前模型：**${modelLabel(agentKind, modelPref)}**`,
+        `当前档位：**${reasoningEffortLabel(agentKind, modelSelection, current)}**`,
+        '可用：',
+        ...options.map((o) => `- \`${o.value}\`${o.desc ? ` — ${o.desc}` : ''}`),
+        '`/effort reset` ' +
+          (agentKind === 'claude' ? '恢复为跟随 Claude Code 默认' : '恢复为跟随 Codex 配置'),
+      ].join('\n'),
+    );
+    return;
+  }
+
+  const target = raw === 'reset' || raw === 'default' ? DEFAULT_REASONING_EFFORT : raw;
+  const match = options.find((o) => o.value === target);
+  if (!match) {
+    await reply(
+      ctx,
+      `未知档位：\`${target}\`\n可用：${options.map((o) => `\`${o.value}\``).join(' / ')}`,
+    );
+    return;
+  }
+
+  const nextPreferences: AppPreferences = { ...(ctx.controls.cfg.preferences ?? {}) };
+  if (match.value === DEFAULT_REASONING_EFFORT) {
+    delete nextPreferences.reasoningEffort;
+  } else {
+    nextPreferences.reasoningEffort = match.value;
+  }
+  try {
+    await savePreferencesConfig(
+      ctx,
+      nextPreferences,
+      getRequireMentionInGroup(ctx.controls.cfg),
+      ctx.controls.profileConfig.larkCli.identityPreset,
+      ctx.controls.profileConfig.mode,
+    );
+  } catch (err) {
+    log.fail('command', err, { step: 'effort.save' });
+    await reply(ctx, `切换失败：${String(err instanceof Error ? err.message : err)}`);
+    return;
+  }
+  await reply(
+    ctx,
+    match.value === DEFAULT_REASONING_EFFORT
+      ? agentKind === 'claude'
+        ? '✅ 已恢复为跟随 Claude Code 默认，下一条消息生效。'
+        : '✅ 已恢复为跟随 Codex 配置，下一条消息生效。'
+      : `✅ 推理档位已切换为 **${reasoningEffortLabel(agentKind, modelSelection, match.value)}**，下一条消息生效。`,
+  );
+}
+
 async function handleStatus(_args: string, ctx: CommandContext): Promise<void> {
   const cwd = effectiveWorkspaceCwd(ctx);
   const sess = ctx.sessions.getRaw(ctx.scope);
@@ -2153,12 +2242,19 @@ async function showConfigForm(ctx: CommandContext): Promise<void> {
   // alive so we don't advertise a stale address.
   const sidecar = await readUiSidecar(commandProfilePaths(ctx).hostUiFile).catch(() => undefined);
   const consoleUrl = sidecar && isAlive(sidecar.pid) ? sidecar.url : undefined;
+  const agentKind = ctx.controls.profileConfig.agentKind;
+  const modelSelection = normalizeModelSelection(
+    agentKind,
+    ctx.controls.cfg.preferences?.model,
+  );
   const card = configFormCard({
-    agentKind: ctx.controls.profileConfig.agentKind,
+    agentKind,
     mode: ctx.controls.profileConfig.mode,
-    model: normalizeModelSelection(
-      ctx.controls.profileConfig.agentKind,
-      ctx.controls.cfg.preferences?.model,
+    model: modelSelection,
+    reasoningEffort: normalizeReasoningEffort(
+      agentKind,
+      modelSelection,
+      ctx.controls.cfg.preferences?.reasoningEffort,
     ),
     messageReply: getMessageReplyMode(ctx.controls.cfg),
     showToolCalls: getShowToolCalls(ctx.controls.cfg),
@@ -2224,6 +2320,21 @@ async function submitConfig(ctx: CommandContext): Promise<void> {
     ? rawModel
     : normalizeModelSelection(agentKind, ctx.controls.cfg.preferences?.model);
   const model = modelSelection === DEFAULT_MODEL ? undefined : modelSelection;
+  // Parse the reasoning-effort picker against the newly selected model. An
+  // unsupported / empty value falls back to the current valid selection, and
+  // the sentinel is stored as `undefined` so config.toml keeps control.
+  const rawEffort = String(fv.reasoning_effort ?? '').trim();
+  const effortOptions = supportedReasoningEfforts(agentKind, modelSelection);
+  const reasoningEffortSelection =
+    rawEffort !== '' && effortOptions.some((o) => o.value === rawEffort)
+      ? rawEffort
+      : normalizeReasoningEffort(
+          agentKind,
+          modelSelection,
+          ctx.controls.cfg.preferences?.reasoningEffort,
+        );
+  const reasoningEffort =
+    reasoningEffortSelection === DEFAULT_REASONING_EFFORT ? undefined : reasoningEffortSelection;
   const rawCotMessages = String(fv.cot_messages ?? '').trim();
   const cotMessages =
     rawCotMessages === 'brief'
@@ -2303,6 +2414,7 @@ async function submitConfig(ctx: CommandContext): Promise<void> {
     const nextPreferences: AppPreferences = {
       ...(ctx.controls.cfg.preferences ?? {}),
       model,
+      reasoningEffort,
       messageReply,
       // Mark the messageReply value as living in the new (post-0.1.27)
       // semantic — `text` now means real plain text, not the lightweight
@@ -2373,6 +2485,7 @@ async function submitConfig(ctx: CommandContext): Promise<void> {
         agentKind,
         mode,
         model: modelSelection,
+        reasoningEffort: reasoningEffortSelection,
         messageReply,
         showToolCalls,
         cotMessages,

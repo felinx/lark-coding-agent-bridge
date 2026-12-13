@@ -126,6 +126,25 @@ describe('Codex argv contract', () => {
     expect(buildCodexArgs({ cwd: '/repo', sandbox: 'read-only' })).not.toContain('--model');
   });
 
+  it('forwards the reasoning effort as a global config override', () => {
+    const args = buildCodexArgs({
+      cwd: '/repo',
+      sandbox: 'workspace-write',
+      threadId: 'thread-123',
+      reasoningEffort: 'high',
+    });
+    const idx = args.indexOf('model_reasoning_effort="high"');
+    expect(idx).toBeGreaterThan(0);
+    expect(args[idx - 1]).toBe('-c');
+    // Global flag: must come before the `resume` subcommand.
+    expect(idx).toBeLessThan(args.indexOf('resume'));
+  });
+
+  it('omits the reasoning effort override when no tier is selected', () => {
+    const args = buildCodexArgs({ cwd: '/repo', sandbox: 'read-only' });
+    expect(args.some((arg) => arg.startsWith('model_reasoning_effort='))).toBe(false);
+  });
+
   it('can explicitly ignore the user config when profile isolation asks for it', () => {
     expect(
       buildCodexArgs({

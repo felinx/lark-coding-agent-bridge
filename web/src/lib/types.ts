@@ -41,6 +41,8 @@ export interface ConfigView {
   mode: ProfileMode;
   model: string;
   models: ModelOption[];
+  reasoningEffort: string;
+  reasoningEfforts: ModelOption[];
   messageReply: MessageReply;
   showToolCalls: boolean;
   cotMessages: CotMessages;

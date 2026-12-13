@@ -1,4 +1,9 @@
-import { modelLabel, supportedModels } from '../agent/models';
+import {
+  modelLabel,
+  reasoningEffortLabel,
+  supportedModels,
+  supportedReasoningEfforts,
+} from '../agent/models';
 import type { KnownChat } from '../bot/lark-info';
 import type { AgentKind, LarkCliIdentityPreset, ProfileMode } from '../config/profile-schema';
 import type { CotMessagesMode, MessageReplyMode } from '../config/schema';
@@ -10,6 +15,8 @@ export interface ConfigFormOpts {
   mode: ProfileMode;
   /** Current model selection (a value from {@link supportedModels}). */
   model: string;
+  /** Current reasoning tier (a value from {@link supportedReasoningEfforts}). */
+  reasoningEffort: string;
   messageReply: MessageReplyMode;
   showToolCalls: boolean;
   cotMessages: CotMessagesMode;
@@ -167,6 +174,25 @@ export function configFormCard(opts: ConfigFormOpts): object {
               options: supportedModels(opts.agentKind).map((m) => ({
                 text: { tag: 'plain_text', content: m.label },
                 value: m.value,
+              })),
+            },
+            {
+              tag: 'markdown',
+              content:
+                '\n**推理档位**\n' +
+                '_控制模型思考的深度：档位越高越慢，但复杂任务表现更好_\n' +
+                '_「跟随默认」= 不指定，由 agent CLI 自己决定_' +
+                (opts.agentKind === 'codex'
+                  ? '\n_可选档位来自当前 Codex 模型的能力目录；换模型后不支持的档位会自动回到「跟随默认」_'
+                  : '\n_Claude Code 支持 low / medium / high / xhigh / max_'),
+            },
+            {
+              tag: 'select_static',
+              name: 'reasoning_effort',
+              initial_option: opts.reasoningEffort,
+              options: supportedReasoningEfforts(opts.agentKind, opts.model).map((o) => ({
+                text: { tag: 'plain_text', content: o.label },
+                value: o.value,
               })),
             },
             { tag: 'hr' },
@@ -349,6 +375,7 @@ export function configSavedCard(opts: ConfigFormOpts): object {
             '✅ **偏好已保存**\n\n' +
             `**运行模式**:\`${opts.mode === 'team' ? '团队版' : '个人版'}\`\n` +
             `**模型**:\`${modelLabel(opts.agentKind, opts.model)}\`\n` +
+            `**推理档位**:\`${reasoningEffortLabel(opts.agentKind, opts.model, opts.reasoningEffort)}\`\n` +
             `**消息回复方式**:${replyLabel}\n` +
             `**工具调用显示**:\`${opts.showToolCalls ? 'show' : 'hide'}\`\n` +
             `**COT 过程消息**:\`${cotLabel}\`\n` +

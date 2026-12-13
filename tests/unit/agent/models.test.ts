@@ -4,13 +4,17 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_MODEL,
+  DEFAULT_REASONING_EFFORT,
   isDefaultModel,
   modelLabel,
   normalizeModelSelection,
+  normalizeReasoningEffort,
   readCliModelMappings,
   readCodexCatalog,
   resolveModelArg,
+  resolveReasoningEffort,
   supportedModels,
+  supportedReasoningEfforts,
 } from '../../../src/agent/models.js';
 
 const MAPPED_ENV = {
@@ -171,5 +175,71 @@ describe('agent model catalog', () => {
     writeSettings(MAPPED_ENV);
     expect(modelLabel('claude', 'glm-5.3-flash')).toBe('glm-5.3-flash');
     expect(modelLabel('claude', DEFAULT_MODEL)).toContain('跟随默认');
+  });
+
+  const writeCodexCache = (
+    models: Array<Record<string, unknown>>,
+  ): void => {
+    mkdirSync(join(home, '.codex'), { recursive: true });
+    writeFileSync(join(home, '.codex', 'config.toml'), 'model = "gpt-6.3-astra"\n');
+    writeFileSync(
+      join(home, '.codex', 'models_cache.json'),
+      JSON.stringify({ models }),
+    );
+  };
+
+  it('reads per-model reasoning tiers from the Codex catalog', () => {
+    writeSettings(undefined);
+    writeCodexCache([
+      {
+        slug: 'gpt-6.3-astra',
+        display_name: 'GPT-6.3-Astra',
+        visibility: 'list',
+        supported_reasoning_levels: [
+          { effort: 'low', description: 'Fast responses' },
+          { effort: 'medium', description: 'Balanced' },
+          { effort: 'high', description: 'Deeper' },
+        ],
+      },
+    ]);
+    expect(supportedReasoningEfforts('codex', 'gpt-6.3-astra').map((o) => o.value)).toEqual([
+      DEFAULT_REASONING_EFFORT,
+      'low',
+      'medium',
+      'high',
+    ]);
+    // Claude uses the static `--effort` levels.
+    expect(supportedReasoningEfforts('claude', 'gpt-6.3-astra').map((o) => o.value)).toEqual([
+      DEFAULT_REASONING_EFFORT,
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ]);
+  });
+
+  it('rejects tiers the selected model does not support', () => {
+    writeSettings(undefined);
+    writeCodexCache([
+      {
+        slug: 'flash-model',
+        display_name: 'Flash',
+        visibility: 'list',
+        supported_reasoning_levels: [{ effort: 'none', description: 'Disable thinking' }],
+      },
+    ]);
+    expect(supportedReasoningEfforts('codex', 'flash-model').map((o) => o.value)).toEqual([
+      DEFAULT_REASONING_EFFORT,
+      'none',
+    ]);
+    expect(normalizeReasoningEffort('codex', 'flash-model', 'high')).toBe(
+      DEFAULT_REASONING_EFFORT,
+    );
+    expect(resolveReasoningEffort('codex', 'flash-model', 'high')).toBeUndefined();
+    expect(resolveReasoningEffort('codex', 'flash-model', 'none')).toBe('none');
+    // Claude accepts its own static levels, but not a Codex-only `none`.
+    expect(resolveReasoningEffort('claude', 'flash-model', 'high')).toBe('high');
+    expect(resolveReasoningEffort('claude', 'flash-model', 'none')).toBeUndefined();
   });
 });

@@ -5,6 +5,7 @@ const base: ConfigFormOpts = {
   agentKind: 'claude',
   mode: 'personal',
   model: 'default',
+  reasoningEffort: 'default',
   messageReply: 'markdown',
   showToolCalls: false,
   cotMessages: 'off',
@@ -29,5 +30,13 @@ describe('configFormCard console URL', () => {
   it('omits the console section when no console is running', () => {
     const card = configFormCard(base);
     expect(JSON.stringify(card)).not.toContain('Web 控制台');
+  });
+
+  it('shows the reasoning-effort picker for both agent kinds', () => {
+    expect(JSON.stringify(configFormCard(base))).toContain('reasoning_effort');
+    expect(JSON.stringify(configFormCard(base))).toContain('推理档位');
+    const codex = configFormCard({ ...base, agentKind: 'codex' });
+    expect(JSON.stringify(codex)).toContain('reasoning_effort');
+    expect(JSON.stringify(codex)).toContain('推理档位');
   });
 });

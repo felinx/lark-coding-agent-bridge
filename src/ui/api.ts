@@ -41,7 +41,14 @@ import {
   type ProfileAccess,
   type ProfileMode,
 } from '../config/profile-schema';
-import { DEFAULT_MODEL, normalizeModelSelection, supportedModels } from '../agent/models';
+import {
+  DEFAULT_MODEL,
+  DEFAULT_REASONING_EFFORT,
+  normalizeModelSelection,
+  normalizeReasoningEffort,
+  supportedModels,
+  supportedReasoningEfforts,
+} from '../agent/models';
 import { log } from '../core/logger';
 import { HttpError } from './http';
 import type { UiRuntime } from './types';
@@ -56,6 +63,10 @@ export interface ConfigView {
   mode: ProfileMode;
   model: string;
   models: { value: string; label: string }[];
+  /** Current reasoning tier (sentinel `default` = follow the agent CLI). */
+  reasoningEffort: string;
+  /** Agent-specific valid tiers (Claude and Codex differ). */
+  reasoningEfforts: { value: string; label: string }[];
   messageReply: MessageReplyMode;
   showToolCalls: boolean;
   cotMessages: CotMessagesMode;
@@ -79,12 +90,19 @@ export interface ConfigView {
 export function buildConfigView(state: MutableProfileState, live = false): ConfigView {
   const agentKind = state.profileConfig.agentKind;
   const ms = getRunIdleTimeoutMs(state.cfg);
+  const model = normalizeModelSelection(agentKind, state.cfg.preferences?.model);
   return {
     profile: state.profile,
     agentKind,
     mode: state.profileConfig.mode,
-    model: normalizeModelSelection(agentKind, state.cfg.preferences?.model),
+    model,
     models: supportedModels(agentKind),
+    reasoningEffort: normalizeReasoningEffort(
+      agentKind,
+      model,
+      state.cfg.preferences?.reasoningEffort,
+    ),
+    reasoningEfforts: supportedReasoningEfforts(agentKind, model),
     messageReply: getMessageReplyMode(state.cfg),
     showToolCalls: getShowToolCalls(state.cfg),
     cotMessages: getCotMessages(state.cfg),
@@ -219,6 +237,19 @@ function parseConfigBody(state: MutableProfileState, body: unknown): ParsedConfi
     : normalizeModelSelection(agentKind, state.cfg.preferences?.model);
   const model = modelSelection === DEFAULT_MODEL ? undefined : modelSelection;
 
+  const rawEffort = typeof fv.reasoningEffort === 'string' ? fv.reasoningEffort : '';
+  const effortOptions = supportedReasoningEfforts(agentKind, modelSelection);
+  const reasoningEffortSelection =
+    rawEffort !== '' && effortOptions.some((o) => o.value === rawEffort)
+      ? rawEffort
+      : normalizeReasoningEffort(
+          agentKind,
+          modelSelection,
+          state.cfg.preferences?.reasoningEffort,
+        );
+  const reasoningEffort =
+    reasoningEffortSelection === DEFAULT_REASONING_EFFORT ? undefined : reasoningEffortSelection;
+
   const messageReply: MessageReplyMode =
     fv.messageReply === 'markdown' || fv.messageReply === 'text' || fv.messageReply === 'card'
       ? fv.messageReply
@@ -266,6 +297,7 @@ function parseConfigBody(state: MutableProfileState, body: unknown): ParsedConfi
     nextPreferences: {
       ...(state.cfg.preferences ?? {}),
       model,
+      reasoningEffort,
       messageReply,
       messageReplyMigrated: true,
       showToolCalls,

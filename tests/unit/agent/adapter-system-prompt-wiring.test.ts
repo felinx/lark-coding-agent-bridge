@@ -72,6 +72,36 @@ describe('ClaudeAdapter system prompt wiring', () => {
     expect(systemPromptFileContent()).toBe(buildBridgeSystemPrompt(undefined));
   });
 
+  it('forwards the reasoning effort as --effort', () => {
+    const child = fakeChild();
+    spawnMock.spawnProcess.mockReturnValue(child);
+    const adapter = new ClaudeAdapter();
+
+    adapter.run({
+      runId: 'r1',
+      prompt: 'hi',
+      cwd: '/tmp',
+      model: 'sonnet',
+      reasoningEffort: 'high',
+    });
+
+    const args = spawnMock.spawnProcess.mock.calls[0]?.[1] as string[];
+    const idx = args.indexOf('--effort');
+    expect(idx).toBeGreaterThan(-1);
+    expect(args[idx + 1]).toBe('high');
+  });
+
+  it('omits --effort when no tier is selected', () => {
+    const child = fakeChild();
+    spawnMock.spawnProcess.mockReturnValue(child);
+    const adapter = new ClaudeAdapter();
+
+    adapter.run({ runId: 'r1', prompt: 'hi', cwd: '/tmp' });
+
+    const args = spawnMock.spawnProcess.mock.calls[0]?.[1] as string[];
+    expect(args).not.toContain('--effort');
+  });
+
   function systemPromptFileContent(): string {
     const args = spawnMock.spawnProcess.mock.calls[0]?.[1] as string[];
     const flagIndex = args.indexOf('--append-system-prompt-file');
